@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1,viewport-fit=cover">
+<title>最后一班地铁 · LAST TRAIN</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#111326;--ivory:#fff1cf;--orange:#ff8957;--muted:#bab5c3}
+body{margin:0;background:#080a16;color:var(--ivory);font:16px "Microsoft YaHei",sans-serif;display:grid;place-items:center;min-height:100svh}
+main{background:var(--ink);width:min(100vw,148svh,1380px);position:relative;box-shadow:0 12px 100px #0008;overflow:hidden}
+canvas{display:block;width:100%;image-rendering:pixelated}
+button{font:inherit;font-weight:bold;cursor:pointer;background:#22243c;color:inherit;border:1px solid #555168;min-height:46px;padding:10px 22px;letter-spacing:.08em;box-shadow:0 3px #07081a;touch-action:manipulation}
+button:hover,button:focus-visible{border-color:var(--ivory);background:#393850;outline-offset:3px}
+button:active{transform:translateY(2px)}
+.primary{background:var(--orange);color:#201629;border-color:#ffb276;box-shadow:0 4px #ae4d43}
+.primary:hover,.primary:focus-visible{background:#ffc184}
+header,footer,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{position:absolute;top:0;left:0;width:100%;padding:2% 4%;background:linear-gradient(#0b0d20ad,transparent)}
+header button{font-size:13px;background:#15152d99;min-height:36px;padding:6px 12px;box-shadow:none}
+.logo{display:flex;align-items:center;gap:10px;letter-spacing:2px;font-weight:700;font-size:14px}
+.logo i{font:900 17px monospace;letter-spacing:0;display:grid;place-items:center;background:var(--orange);color:var(--ink);width:32px;height:32px;border-radius:50%}
+small,.mono{font: bold 13px Consolas,monospace;letter-spacing:2px;color:var(--muted)}
+footer{padding:2.5% 4% 3%;min-height:110px;flex-wrap:wrap;border-top:1px solid #37344b}
+strong{font-size:clamp(16px,1.55vw,22px);letter-spacing:.06em}
+p{margin:7px 0 0;color:var(--muted);line-height:1.65;font-size:14px}
+nav{margin-left:auto}
+#map{display:flex;gap:0;align-items:center}
+#map i{height:11px;width:11px;border:2px solid #aca5ac;border-radius:100%}
+#map b{width:clamp(12px,2.5vw,42px);height:2px;background:#777289}
+#map .on{background:var(--orange);border-color:var(--orange)}
+#map .now{box-shadow:0 0 0 4px #ff895745}
+dialog{width:min(440px,92vw);background:#181a30;color:inherit;border:1px solid #656079;padding:28px;box-shadow:0 8px 0 #080918}
+dialog::backdrop{background:#040514cf}
+dialog p{font-size:16px;margin-bottom:18px}
+dialog b,.hot{color:var(--orange)}
+dialog button{width:100%}
+h2{margin:8px 0 20px}
+[hidden]{display:none!important}
+#scene{position:relative}
+header{z-index:1;white-space:nowrap}
+#mask{position:absolute;inset:0;pointer-events:none;opacity:0;background:#0c0d1e;display:grid;place-items:center;font-size:24px;letter-spacing:.2em}
+.travel{animation:pass .85s both}
+@keyframes pass{30%,65%{opacity:1}}
+@media(max-width:900px){
+footer{gap:18px}footer>div{width:100%}nav{margin:0;width:100%}nav button{flex:1}
+}
+@media(max-width:650px){
+header{position:static;background:#111326;padding:12px 3%;gap:4px;flex-wrap:wrap}.logo{font-size:12px;letter-spacing:0;gap:6px}.logo small{display:none}
+main{display:flex;flex-direction:column}header{order:-1}
+footer{padding:20px 4% 24px}button{padding:10px 9px;font-size:14px}
+#map b{width:10px}header button{font-size:12px;padding:6px 8px}
+#map i{width:8px;height:8px}main{width:100%}nav,.row{gap:7px}
+}
+@media(max-width:420px){#map:not(:empty){width:100%;order:3;justify-content:center;margin-top:7px}#map b{width:11vw}}
+@media(max-height:560px) and (orientation:landscape){
+main{width:min(100vw,164svh)}footer{padding:8px 2%;min-height:64px;flex-wrap:nowrap;gap:6px}
+nav,footer>div{width:auto}button{font-size:12px;padding:6px;min-height:36px;white-space:nowrap}
+strong{font-size:14px}p{font-size:11px;margin-top:3px}header{position:absolute;background:transparent;padding:1% 3%}
+}
+</style>
+<main>
+<div id="scene">
+<canvas width="480" height="232" aria-label="像素地铁场景"></canvas>
+<div id="mask"></div>
+</div>
+<header>
+<div class="logo"><i>07</i><span id="label"></span></div>
+<div id="map"></div>
+<div class="row"><button id="sound">声音 关</button><button id="home" hidden>退出</button></div>
+</header>
+<footer><div aria-live="polite"><strong id="title"></strong><p id="desc"></p></div><nav></nav></footer>
+<dialog><small>07 / LAST TRAIN</small><h2></h2><section></section><button class="primary">知道了</button></dialog>
+</main>
+<script>
+'use strict';
+// One canvas pixel corresponds to one pixel of the scene artwork.
+const $=s=>document.querySelector(s), canvas=$('canvas'), c=canvas.getContext('2d');
+const ink='#101226', plum='#292341', gold='#ffd491', paper='#fff2ce', orange='#ff804c';
+function r(x,y,w,h,color){c.fillStyle=color;c.fillRect(Math.floor(x),Math.floor(y),w,h)}
+function line(x,y,X,Y,col,w=1){
+ const n=Math.max(1,Math.abs(X-x),Math.abs(Y-y));
+ for(let i=0;i<=n;i++)r(x+(X-x)*i/n,y+(Y-y)*i/n,w,w,col)
+}
+function grad(y,h,...colors){
+ const g=c.createLinearGradient(0,y,0,y+h);
+ colors.forEach((v,i)=>g.addColorStop(i/(colors.length-1),v));r(0,y,480,h,g)
+}
+function disk(x,y,radius,color){
+ for(let i=-radius;i<=radius;i++){
+ const d=Math.round(Math.sqrt(radius*radius-i*i));r(x-d,y+i,2*d+1,1,color)}
+}
+function type(s,x,y,size,col=paper,font='monospace'){
+ c.font='900 '+size+'px '+font;c.fillStyle=col;c.fillText(s,x,y)
+}
+function random(seed){return ()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296)}
+function city(t,night){
+ grad(0,180,...(night?['#141630','#343159','#805276','#ef8969']:['#181936','#433665','#b45477','#ff9362','#ffcd89']));
+ let rand=random(84);
+ for(let i=0;i<95;i++){
+ const x=rand()*480,y=rand()*94;
+ r(x,y,1,1,Math.sin(t+i*14)>.65?paper:'#bf8b9c')
+ }
+ const sx=353,sy=91;
+ const glow=c.createRadialGradient(sx,sy,30,sx,sy,100);
+ glow.addColorStop(0,'#ff975766');glow.addColorStop(1,'#ff895700');r(248,0,230,180,glow);
+ disk(sx,sy,night?18:35,night?'#ffe3a3':'#ffdf99');
+ for(let i=0;i<36;i++){
+ let x=(rand()*610-t*(1+i%3)%610+610)%610-95,y=58+rand()*69;
+ r(x,y,14+Math.floor(rand()*75),1+i%3,i%2?'#ffac7855':'#df789065');
+ r(x+9,y-2,15+i,2,'#ffae7d40')
+ }
+ for(let k=0;k<3;k++){
+ rand=random(258+k);
+ for(let i=0;i<42;i++){
+ const x=Math.floor((i*16+672-(night?t*(8+k*19)%672:0))%672)-32;
+ const w=9+Math.floor(rand()*19),y=132+14*k-Math.floor(rand()*40);
+ const color=['#985371','#593957','#2b2845'][k];
+ r(x,y,w,186-y,color);r(x+2,y-3,6,3,color);
+ if(i%4===0)r(x+3,y-10,1,10,color);
+ for(let j=3;j<w-2;j+=4)for(let l=y+3;l<170;l+=5)if(rand()>.62)r(x+j,l,2,2,rand()>.5?gold:'#dd7973')
+ }}
+}
+function cat(x,y,t,black=true){
+ const fur=black?ink:'#f28739';
+ r(x,y-8,9,9,fur);r(x+1,y-13,8,7,fur);
+ r(x+1,y-15,2,3,fur);r(x+7,y-15,2,3,fur);
+ r(x+3,y-11,1,1,paper);r(x+7,y-11,1,1,paper);
+ r(x+1,y-6,7,1,'#ff6250');
+ r(x-6,y,10,2,fur);r(x-8,y-2,3,3,fur);r(x-9+Math.round(Math.sin(t*3)),y-5,2,4,fur)
+}
+function cover(t,ending=false){
+ city(t,false);
+ // Lattice radio tower above the river
+ for(let side of [-1,1]){
+ line(412,79,412+side*6,115,plum,2);line(412+side*6,115,412+side*16,150,plum,2)
+ }
+ for(let i=0;i<6;i++){let d=i+2;line(412-d,92+i*6,412+d,98+i*6,plum);line(412+d,92+i*6,412-d,98+i*6,plum)}
+ r(411,59,2,33,plum);r(406,88,13,4,plum);r(402,111,21,4,plum);r(411,59,2,2,Math.sin(t*4)>0?orange:paper);
+ for(let i=0;i<5;i++){
+ let x=285+i*7+Math.floor(t*3)%48,y=61-i*2+i%2*5;
+ r(x,y,2,1,ink);r(x+2,y+1,2,1,ink);r(x+4,y,2,1,ink)
+ }
+ for(let x=0;x<480;x++){
+ let y=132-Math.pow((x-214)/71,2);
+ r(x,y,1,1,ink);r(x,y-3,1,1,plum);r(x,y-8+Math.sin(x/80)*4,1,1,ink)
+ }
+ for(let x of [17,457]){
+ r(x,88,5,130,ink);r(x-8,94,22,2,ink);r(x-6,104,20,2,ink);
+ for(let i=-5;i<=10;i+=6)r(x+i,90,2,5,ink)
+ line(x,127,x+12,106,ink,2)
+ }
+ // Elevated track, girders and running lights
+ r(0,189,480,43,ink);
+ for(let x=0;x<480;x+=32){
+ r(x,208,29,22,'#272139');line(x,208,x+23,230,ink,5);line(x+24,208,x+2,230,ink,5)
+ }
+ r(0,202,480,2,'#67405a');r(0,206,480,1,'#58354d');
+ let off=ending?Math.floor(Math.min(t*t*12,645)):Math.floor(t*5)%155;
+ for(let i=-1;i<4;i++){
+ let x=i*155+off;
+ r(x+3,147,148,47,ink);r(x,151,154,40,ink);r(x+5,145,143,2,'#db8772');
+ r(x+18,142,41,3,'#46334d');r(x+95,142,42,3,'#46334d');
+ r(x+2,151,149,39,'#a6666a');r(x+2,152,149,4,'#efad80');
+ r(x+2,177,149,5,'#d44d49');r(x+2,185,149,5,'#594054');
+ for(let j=0;j<3;j++){
+ let a=x+6+j*49;
+ r(a,157,20,33,plum);r(a+1,158,18,31,'#80515f');
+ r(a+2,160,7,15,gold);r(a+11,160,7,15,gold);r(a+9,158,2,31,plum);
+ r(a+22,158,24,18,plum);r(a+23,159,22,16,gold);r(a+23,159,22,2,paper);
+ r(a+33,159,1,16,'#ce7753');
+ if((i+j)%3!==0){disk(a+28,169,3,plum);r(a+24,172,9,3,plum)}
+ if(j===2){disk(a+39,166,3,plum);r(a+36,169,7,6,plum)}
+ r(a+4,194,28,5,plum);disk(a+7,197,3,'#4b354a')
+ }}
+ r(0,199,480,1,'#d07860');
+ // Foreground signal
+ r(440,143,5,89,ink);r(435,130,15,30,ink);r(437,128,11,34,ink);
+ disk(442,137,4,'#ff493e');disk(442,137,2,'#ffcc7d');disk(442,151,4,'#42324b');
+ if(!ending)cat(257+off,143,t);
+ if(!ending){
+ type('最后一班地铁',32,88,38,'#672d4c','"Microsoft YaHei",sans-serif');
+ type('最后一班地铁',31,85,38,paper,'"Microsoft YaHei",sans-serif');
+ r(34,98,23,3,orange);type('L A S T   T R A I N',65,104,13,paper)
+ }else{type('到家了。',31,85,35,paper,'sans-serif');type('05:47   /   FIRST LIGHT',34,104,11);cat(60,197,t)}
+}
+
+// The reference carriage and all its variations share this drawing routine.
+const changes={
+ cat:'座椅上的黑猫变成了橘猫。',clock:'门上的电子钟跳到了 25:61。',ghost:'右窗外多了一张贴着玻璃的脸。',
+ ring:'左边的四只吊环少了一只。',bag:'地上的红色行李箱不见了。',coat:'穿黄雨衣的人换上了红雨衣。',
+ sign:'车门上方的线路从 07 变成了 70。',poster:'左边海报里的太阳变成了一只眼睛。',legs:'看报人的鞋子悬在半空。',
+ flood:'车厢地板上泛起了水波。',exit:'车门上的箭头调转了方向。',twin:'最右边的空座上多了一只猫。'
+};
+function passenger(x,y,reading,a){
+ const coat=reading?'#41425b':a==='coat'?'#df4240':'#ffb33f',shadow=reading?'#28283f':a==='coat'?'#852442':'#ba533e';
+ r(x-18,y+38,37,3,'#42263b');
+ for(let i of [-1,1]){
+ let l=x+i*7;
+ let foot=y+(reading&&a==='legs'?42:55);
+ r(l-5,y+28,10,foot-y-31,ink);r(l-4,y+30,8,foot-y-35,plum);
+ r(l-6,foot-5,12,6,ink);r(l-6,foot,12,1,'#b6998b')
+ }
+ r(x-16,y+3,32,30,shadow);r(x-13,y-1,26,29,coat);
+ r(x-9,y-18,19,20,ink);r(x-6,y-21,13,3,ink);r(x-7,y-11,14,11,'#c77b63');
+ r(x-6,y-10,13,7,'#f5ad77');r(x-3,y-8,2,2,ink);r(x+4,y-8,2,2,ink);
+ if(reading){
+ r(x-9,y-16,4,9,ink);r(x+6,y-16,4,9,ink);
+ r(x-20,y+7,40,20,'#b9a696');r(x-19,y+5,18,20,'#ffdfad');r(x+1,y+5,18,20,'#ecd0aa');
+ r(x-16,y+8,13,3,plum);r(x+4,y+9,6,8,'#725569');
+ for(let j=0;j<4;j++)r(x-16,y+14+j*2,12,1,'#907475');
+ r(x+12,y+8,4,13,'#b19c94');r(x-21,y+18,4,5,gold);r(x+17,y+18,4,5,gold);
+ }else{
+ r(x-12,y-18,4,21,shadow);r(x+9,y-18,4,23,shadow);
+ r(x-10,y-22,21,7,coat);r(x-6,y-24,13,3,coat);r(x-12,y-17,3,16,coat);
+ r(x+9,y-17,3,13,coat);r(x-8,y,18,4,shadow);r(x,y+4,1,25,shadow);
+ r(x-16,y+10,6,17,coat);r(x+10,y+10,6,17,coat);
+ r(x-12,y+23,7,4,gold);r(x+5,y+23,7,4,gold);r(x-6,y+19,12,8,ink);r(x-5,y+19,10,1,'#6bcccb')
+ }
+}
+function cabin(t,a){
+ city(t,true);
+ const wall='#b98878',trim='#614453',light='#f5bb87';
+ for(let [x,w] of [[0,45],[164,42],[233,14],[274,42],[435,45]])r(x,70,w,80,wall);
+ r(0,0,480,73,trim);r(0,0,480,33,ink);r(0,32,480,3,'#58445a');
+ for(let i=0;i<480;i+=24)r(i,36,2,7,plum);
+ r(0,43,480,4,plum);r(0,49,480,22,wall);r(0,52,480,2,light);
+ for(let x of [12,188,364]){
+ r(x,36,104,9,ink);r(x+2,37,100,6,gold);r(x+4,38,96,4,paper);
+ }
+ r(0,137,480,44,trim);r(0,138,480,6,wall);
+ grad(181,51,'#392940','#705061','#39293e');
+ for(let i=-12;i<13;i++)line(240+i*23,181,240+i*33,232,'#392839');
+ for(let y of [189,201,218])r(0,y,480,1,'#443147');
+ for(let x of [42,313]){
+ r(x-2,69,129,6,plum);r(x-2,133,129,5,plum);
+ for(let j of [x-2,x+120])r(j,72,7,64,plum);
+ r(x+5,75,115,58,'#16153450');r(x+5,75,115,2,'#452c45');
+ r(x+60,75,4,58,plum);r(x+5,90,115,2,plum);
+ for(let dx of [19,27,88])line(x+dx,77,x+dx-17,130,'#ffdac016',3);
+ }
+ if(a==='ghost'){disk(394,111,19,'#ccad98');for(let x of [385,399])r(x,107,6,9,ink);r(392,122,5,8,ink)}
+ for(let x of [8,443]){
+ r(x,76,29,52,plum);r(x+2,78,25,48,paper);
+ r(x+4,80,21,30,x===8?'#d75944':'#438b95');
+ disk(x+14,92,8,gold);
+ if(x===8&&a==='poster'){disk(x+14,92,5,ink);r(x+14,89,2,2,paper)}
+ for(let i=0;i<21;i++)r(x+4+i,108-Math.round(Math.sin(i*.31)*4),1,6,plum);
+ r(x+4,112,21,3,plum);r(x+5,118,15,2,trim);r(x+5,122,19,1,trim);
+ }
+ for(let x of [0,303]){
+ r(x,144,177,33,ink);r(x,146,177,29,'#205365');
+ for(let j=1;j<176;j+=22){
+ r(x+j,145,20,15,'#338386');r(x+j,145,20,2,'#68b3a5');
+ r(x+j,160,20,4,'#65ab98');r(x+j,164,20,4,'#3a8381')
+ }
+ r(x,177,177,5,plum)
+ }
+ r(181,49,118,132,plum);r(184,50,112,130,trim);
+ r(188,53,104,16,ink);type(a==='sign'?'70':'07',193,65,11,orange);
+ type(a==='clock'?'25:61':'23:47',247,65,12,gold);
+ for(let x=211;x<237;x+=5)r(x,60,3,2,'#9dd6ae');
+ for(let x of [188,241]){
+ r(x,72,51,108,wall);r(x,73,50,2,light);
+ r(x+2,79,12,56,plum);r(x+45,79,5,56,plum);
+ r(x+10,79,38,56,plum);
+ // Separate panes of the sliding doors
+ const q=x+10;
+ r(q,82,34,49,'#302941');r(q+1,84,32,44,'#493657');
+ for(let i=0;i<3;i++)r(q+1+Math.floor((t*54+i*11)%28),105,5,2,'#c48c74');
+ r(x+3,144,45,13,trim);
+ let dir=(x===188?-1:1)*(a==='exit'?-1:1);
+ r(x+16,150,19,2,gold);
+ for(let i of [-1,1])line(x+25+dir*9,150,x+25+dir*5,150+i*4,gold,2)
+ r(x,175,51,4,trim)
+ }
+ r(181,181,118,3,light);for(let i=182;i<295;i+=9)r(i,181,4,3,plum);
+ for(let x of [3,177,300,473]){r(x,47,4,137,trim);r(x,47,2,137,light);r(x,183,5,2,plum)}
+ for(let i=0;i<8;i++){
+ if(i===1&&a==='ring')continue;
+ const x=48+i*35+(i>=4?139:0),d=Math.round(Math.sin(t*2)*2);
+ line(x,49,x+d,65,trim,3);line(x,49,x+d,65,light);
+ for(const k of [-1,1])line(x+d,64,x+d+6*k,74,paper,2);
+ r(x+d-6,74,14,2,paper)
+ }
+ passenger(102,134,false,a);passenger(378,134,true,a);
+ cat(142,159,t,a!=='cat');if(a==='twin')cat(420,159,t);
+ if(a!=='bag'){
+ r(50,151,14,23,ink);r(52,154,10,12,trim);r(46,166,22,27,ink);r(47,167,20,22,'#bb3545');r(47,167,19,3,'#ff7152');
+ for(let i=50;i<=64;i+=6)r(i,172,2,15,'#842941');r(51,173,6,5,gold)
+ }
+ if(a==='flood'){
+ r(0,186,480,46,'#247e99bb');for(let j=0;j<45;j++)r((j*83+t*9)%480,186+j*17%46,12,1,'#a8eee5')
+ }
+}
+
+// A journey never repeats an anomaly. Normal stops are mixed into the route.
+const stops=['犀浦','天河路','百草路','金周路','金科北路','迎宾大道','茶店子'];
+let state='cover',back='',stop=0,miss=0,deck=[],change='',start=0,busy=false,active=false,audio;
+const label=$('#label'),map=$('#map'),modal=$('dialog'),mask=$('#mask');
+function beep(f,d=.13,delay=0){
+ if(!active||!audio)return;
+ const now=audio.currentTime+delay,o=audio.createOscillator(),g=audio.createGain();
+ o.frequency.value=f;g.gain.setValueAtTime(.0001,now);g.gain.exponentialRampToValueAtTime(.065,now+.013);
+ g.gain.exponentialRampToValueAtTime(.0001,now+d);o.connect(g).connect(audio.destination);o.start(now);o.stop(now+d+.01)
+}
+$('#sound').onclick=()=>{
+ try{audio??=new AudioContext();audio.resume();active=!active;$('#sound').textContent=active?'声音 开':'声音 关';beep(670)}
+ catch{$('#sound').textContent='声音不可用'}
+};
+function info(title,body,exit=false){
+ $('dialog h2').textContent=title;$('section').innerHTML=body;
+ if(exit){
+ const leave=document.createElement('button');leave.textContent='退出本局';leave.onclick=()=>{modal.close();show('cover')};
+ $('section').append(leave)
+ }
+ $('dialog .primary').textContent=exit?'继续乘车':'知道了';modal.showModal()
+}
+$('dialog .primary').onclick=()=>modal.close();
+$('#home').onclick=()=>{if(!busy)info('要回到标题页吗？','<p>退出后，本次乘车进度将清空。</p>',true)};
+function shuffle(list){
+ for(let i=list.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[list[i],list[j]]=[list[j],list[i]]}
+ return list
+}
+function begin(){
+ miss=0;stop=0;change='';
+ deck=shuffle(Object.keys(changes)).slice(0,3+Math.floor(Math.random()*3));
+ while(deck.length<6)deck.push('');
+ shuffle(deck);show('study')
+}
+function travel(next){
+ if(busy)return;
+ busy=true;beep(880);beep(590,.2,.15);mask.textContent=next==='win'?'终点站':stops[stop+1];mask.className='travel';
+ setTimeout(()=>{change=deck[stop]||'';show(next)},360);
+ setTimeout(()=>{mask.className='';busy=false},870)
+}
+function decide(found){
+ if(state!=='play'||busy)return;
+ const correct=Boolean(change)===found;
+ if(!correct)miss++;
+ if(correct){beep(670);beep(895,.23,.12)}else beep(180,.34);
+ show(correct?'right':'wrong')
+}
+function action(name,fn,primary=false){
+ const b=document.createElement('button');b.textContent=name;
+ if(primary)b.className='primary';
+ b.onclick=()=>{if(!busy)fn()};$('nav').append(b)
+}
+function caption(h,p){$('#title').textContent=h;$('#desc').textContent=p}
+function show(page){
+ state=page;start=performance.now();$('nav').replaceChildren();map.replaceChildren();
+ const title=page==='cover',end=page==='win'||page==='lose';
+ $('#home').hidden=title||end;
+ label.innerHTML=title?'夜行线 <small> / NIGHT LINE</small>':end?'夜行线':page==='study'?'犀浦 · 始发':stops[stop+1]+' · '+(stop+1)+'/6';
+ if(!title&&!end){
+ for(let i=0;i<=6;i++){
+ if(i)map.insertAdjacentHTML('beforeend','<b class="'+(i<=stop?'on':'')+'"></b>');
+ map.insertAdjacentHTML('beforeend','<i class="'+(i<=stop?'on ':'')+(i===stop?'now':'')+'"></i>')
+ }}
+ if(title){
+ caption('23:47　犀浦 → 茶店子','六站之后，车上的人还会和现在一样吗？');
+ action('乘车须知',()=>info('如何搭乘末班车','<p>记住始发站的车厢。此后每一站都与<b>始发站</b>比较。窗外流动的楼房、摇晃的吊环和猫尾巴都属于正常现象。</p><p>一切正常就<b>留在车上</b>，发现异常就<b>下车换乘</b>。每站最多一处异常。答错三次，列车就会驶进没有名字的车站。</p><p>键盘可用 ← 留下、→ 换乘、空格继续。手机建议横屏观察。</p>'));
+ action('开始游戏  ▶',begin,true)
+ }else if(page==='study'){
+ caption('记住这节正常的车厢','每站都和这里比较。正常就留下，异常就换乘。判错三次会迷路。');
+ action('记好了，发车  →',()=>travel('play'),true)
+ }else if(page==='play'){
+ caption('车厢有异常吗？　'+('◆'.repeat(3-miss)+'◇'.repeat(miss)),'和始发站相比，留意乘客、物品和标识。');
+ action('← 正常 · 留下',()=>decide(false));action('异常 · 换乘 →',()=>decide(true),true)
+ }else if(page==='right'||page==='wrong'){
+ caption((page==='right'?'判断正确':'判断失误')+'　'+('◆'.repeat(3-miss)+'◇'.repeat(miss)),changes[change]||'这一站没有异常，留在车上就好。');
+ if(change)action('查看原貌',()=>{back=page;show('compare')});
+ action(miss>=3?'查看结局':stop===5?'抵达终点':'下一站  →',()=>{
+ if(miss>=3)return show('lose');
+ stop++;travel(stop===6?'win':'play')
+ },true)
+ }else if(page==='compare'){
+ caption('始发站 · 正常车厢','对照刚才的线索。'+changes[change]);action('返回现场',()=>show(back),true)
+ }else{
+ let win=page==='win';
+ caption(win?(miss?'天亮之前，平安到站':'完美通关 · 一站未错'):'未命名站 · 第七站',win?'判断正确 '+(6-miss)+'/6。车门开了，那只猫比你先一步跳下站台。':'第三次误判后，站名从线路图上消失了。你又听见了始发站的广播。');
+ action('标题页',()=>show('cover'));action('重新乘车  ↻',begin,true)
+ }
+}
+document.addEventListener('keydown',e=>{
+ if(e.repeat||busy||modal.open)return;
+ if(e.code==='Space'&&document.activeElement.tagName!=='BUTTON'){e.preventDefault();if(state!=='play')$('nav .primary')?.click()}
+ if(state==='play'&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();decide(e.key==='ArrowRight')}
+});
+let last=-100;
+function frame(ms){
+ requestAnimationFrame(frame);if(ms-last<48)return;last=ms;
+ const t=ms/1000;
+ if(state==='cover')cover(t);
+ else if(state==='win')cover((ms-start)/1000,true);
+ else if(state==='lose'){
+ cabin(0,'ghost');r(0,0,480,232,'#0a081ac9');type('00:00',188,110,34,orange);type('NO SUCH STATION',181,136,13)
+ }else cabin(t,state==='study'||state==='compare'?'':change)
+}
+show('cover');requestAnimationFrame(frame);
+</script>
+</html>
